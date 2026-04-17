@@ -1,14 +1,11 @@
 {
   "name": "@minakoto00/skills",
   "version": "0.1.1",
-  "description": "Convenience installer for skills hosted in minakoto00/vcs-review-flow.",
-  "bin": {
-    "minakoto-skills": "bin/skills.js"
-  },
+  "description": "Publish root retired — publishing now lives in minakoto00/skills.",
+  "private": true,
   "files": [
     "README.md",
     "LICENSE",
-    "bin/",
     "install-skill.sh",
     "skills/"
   ],

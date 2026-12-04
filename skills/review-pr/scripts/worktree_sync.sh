@@ -86,30 +86,39 @@ if [[ "$dry_run" == true ]]; then
   exit 0
 fi
 
-mkdir -p "$policy_worktree_root"
-
-git -C "$repo" fetch "$remote" "$source_branch"
-
-git -C "$repo" rev-parse --verify "$remote/$source_branch" >/dev/null 2>&1 || die "remote branch not found: $remote/$source_branch"
+git check-ref-format --branch "$source_branch" >/dev/null || die "invalid source branch"
+git -C "$repo" remote get-url "$remote" >/dev/null || die "unknown remote: $remote"
 
 if [[ "$worktree_exists" == true ]]; then
-  git -C "$worktree_path" checkout "$source_branch"
-  git -C "$worktree_path" pull --ff-only "$remote" "$source_branch"
-else
+  actual_branch=$(git -C "$worktree_path" symbolic-ref --quiet --short HEAD || true)
+  [[ "$actual_branch" == "$source_branch" ]] || die "worktree branch mismatch: $actual_branch"
+fi
+
+remote_ref="refs/remotes/$remote/$source_branch"
+git -C "$repo" fetch "$remote" "+refs/heads/$source_branch:$remote_ref"
+target_sha=$(git -C "$repo" rev-parse --verify "$remote_ref^{commit}")
+if [[ -n "$head_sha" ]]; then
+  requested_sha=$(git -C "$repo" rev-parse --verify "$head_sha^{commit}") || die "requested head is unavailable"
+  [[ "$requested_sha" == "$target_sha" ]] || die "remote head changed; resolve the review target again"
+fi
+
+if git -C "$repo" show-ref --verify --quiet "refs/heads/$source_branch"; then
+  git -C "$repo" merge-base --is-ancestor "refs/heads/$source_branch" "$target_sha" || \
+    die "source branch has local-only or divergent commits; preserve it and use a separate review checkout"
+fi
+
+mkdir -p "$policy_worktree_root"
+if [[ "$worktree_exists" == false ]]; then
   if git -C "$repo" show-ref --verify --quiet "refs/heads/$source_branch"; then
     git -C "$repo" worktree add "$worktree_path" "$source_branch"
   else
-    git -C "$repo" worktree add -b "$source_branch" "$worktree_path" "$remote/$source_branch"
+    git -C "$repo" worktree add -b "$source_branch" "$worktree_path" "$target_sha"
   fi
 fi
 
-if [[ -n "$head_sha" ]]; then
-  git -C "$worktree_path" fetch "$remote" "$source_branch"
-  git -C "$worktree_path" cat-file -e "$head_sha^{commit}" >/dev/null 2>&1 || die "head sha not available after fetch: $head_sha"
-  git -C "$worktree_path" reset --hard "$head_sha"
-else
-  git -C "$worktree_path" reset --hard "$remote/$source_branch"
-fi
+[[ -z "$(git -C "$worktree_path" status --porcelain)" ]] || die "worktree changed during preparation"
+git -C "$worktree_path" -c merge.autostash=false merge --ff-only "$target_sha"
+[[ "$(git -C "$worktree_path" rev-parse HEAD)" == "$target_sha" ]] || die "worktree head differs from review target"
 
 print_kv repo_root "$repo"
 print_kv worktree_path "$worktree_path"

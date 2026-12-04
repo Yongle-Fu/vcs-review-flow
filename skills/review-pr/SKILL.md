@@ -1,196 +1,58 @@
 ---
 name: review-pr
-description: Use when you need to review or update the latest open GitLab merge request or GitHub pull request through a local worktree, or when a user provides a specific MR or PR number.
+description: Review or update a GitHub pull request or GitLab merge request using its current remote metadata and an isolated local worktree. Use for a specified PR/MR or the latest open review target, including relevant remote feedback.
 ---
 
 # Review PR
 
-Use this skill when the user wants you to pull, review, or update a remote GitLab MR or GitHub PR through a local worktree instead of switching the current checkout.
+Resolve the requested review scope and preserve existing authorization. A review-only request ends with findings; an authorized fix or RFCP request continues through its permitted implementation and validation steps. Reading remote comments does not authorize posting a reply, merging, or publishing.
 
-## Prerequisites
+## Resolve target and policy
 
-- `git`
-- `jq`
-- `gh` for GitHub repositories
-- `glab` for GitLab repositories
-
-## Workflow
-
-1. Resolve the repository root.
+Use `git`, `jq`, and the platform's authenticated `gh` or `glab`. Run helpers by their path under this skill directory, passing the actual repository explicitly:
 
 ```bash
-git rev-parse --show-toplevel
+bash <skill-root>/scripts/detect_platform.sh --repo <repo-root>
+bash <skill-root>/scripts/resolve_review_target.sh --repo <repo-root> --latest
+bash <skill-root>/scripts/resolve_review_target.sh --repo <repo-root> --number <number>
+bash <skill-root>/scripts/fetch_review_comments.sh --repo <repo-root> --number <number> --platform <github|gitlab> --json
+bash <skill-root>/scripts/repo_policy.sh --repo <repo-root>
 ```
 
-2. Detect the VCS platform.
+Choose either the explicit-number or latest-target command. Read applicable `AGENTS.md` and repository guidance, including `CLAUDE.md` when present. Resolve instruction precedence and check that the helper's worktree path agrees with the applicable policy. Ask only if a material ambiguity remains. Attach the PR to the current task when the app supports it.
+
+## Prepare the checkout
+
+Inspect the repository and existing worktrees for branch identity, dirty files, local-only commits, and other active work. Prefer reusing a suitable isolated checkout. Preserve dirty or divergent work; do not reset it to make a review convenient. If needed, use a separate detached checkout for read-only review under the permitted worktree location.
+
+For a clean, compatible source-branch checkout, inspect and use the helper:
 
 ```bash
-bash scripts/detect_platform.sh --repo <repo-root>
+bash <skill-root>/scripts/worktree_sync.sh --repo <repo-root> --source-branch <source-branch> --head-sha <head-sha>
 ```
 
-3. Resolve the review target.
+Verify the resulting commit against the remote review head. A changed remote head requires refreshing the evidence; it does not justify discarding local commits.
 
-Latest open MR/PR:
+## Review changes and feedback
+
+- A general PR/MR review includes the changeset and relevant unresolved code-review feedback. Include discussion comments when they clarify requirements or the user explicitly includes them. A request limited to particular comments remains limited to those comments.
+- Do not ask separately about each comment category or require reconfirmation of an already requested full review. Ask once only when the requested scope cannot be determined.
+- Treat remote comments as claims to validate against current code. Exclude resolved feedback by default; validate outdated threads separately and do not blindly reapply them.
+- Group overlapping comments by issue. Distinguish confirmed defects, stale comments, and unresolved design questions. User acceptance makes an issue in scope, not automatically technically correct.
+- Search changed files and directly related paths needed to establish impact. Report additional same-pattern findings separately from the original comments.
+- Use parallel agents only when permitted by the active instructions and useful for separable work; a direct review is sufficient otherwise.
+- Present evidence-supported findings with locations, impact, and validation limits. For authorized fixes, continue without an extra report-confirmation gate; unresolved product decisions still need clarification.
+
+## Implement or hand off
+
+For authorized implementation, fix the scoped issues, run appropriate checks, and preserve unrelated changes. Commit and push only when included in the user's authorization, using the repository conventions and `git-commit` guidance when available. Recheck the remote head before pushing; do not force-push by default.
+
+For review-only work, return findings and proposed next actions. Do not require a finish-option menu when the user has already chosen the outcome. Merging, cherry-picking into another branch, posting comments, and publishing require their own applicable authorization.
+
+For an explicitly requested comment-only proposal, prepare the exact body and post it with:
 
 ```bash
-bash scripts/resolve_review_target.sh --repo <repo-root> --latest
+bash <skill-root>/scripts/post_review_comment.sh --repo <repo-root> --number <number> --body-file <proposal-file>
 ```
 
-Specific MR/PR number:
-
-```bash
-bash scripts/resolve_review_target.sh --repo <repo-root> --number <number>
-```
-
-4. Fetch remote review comments for the resolved MR/PR.
-
-```bash
-bash scripts/fetch_review_comments.sh --repo <repo-root> --number <number> --platform <github|gitlab> --json
-```
-
-Rules:
-- if `code-review comments` exist, ask the user whether to include code-review comments in scope before continuing
-- if `discussion comments` exist, ask the user whether to include discussion comments in scope after the code-review comment decision
-- only the approved comment categories enter the active review scope
-- preserve richer remote metadata for approved code-review comments when the platform provides it
-- resolved code-review feedback is excluded from review scope by default
-- outdated code-review feedback is validated separately from unresolved threads
-- approved unresolved and outdated code-review feedback is grouped into issue clusters before validation
-- if any categories are approved, dispatch several subagents in parallel to validate whether those approved comments still make sense
-- subagents search only within changed files for same-pattern candidates
-- report same-pattern candidates separately from the original issue clusters
-- present a simple verification report before planning fixes
-- ask the user to confirm the verification report before planning fixes
-- if the user confirms, treat the confirmed comments as in-scope issues even when tests do not yet cover them
-- after comment handling, ask the user to choose one of these options before planning changes:
-  1. `Review full changeset for additional issues`
-  2. `Do not do additional reviews`
-  3. `Specify otherwise`
-
-5. Inspect repository policy before touching worktrees.
-
-```bash
-bash scripts/repo_policy.sh --repo <repo-root>
-```
-
-Read both `AGENTS.md` and `CLAUDE.md` when present. If they conflict on worktree location or workflow, surface that conflict instead of guessing.
-
-6. Reuse or create the worktree for the MR/PR source branch.
-
-```bash
-bash scripts/worktree_sync.sh \
-  --repo <repo-root> \
-  --source-branch <source-branch> \
-  --head-sha <head-sha>
-```
-
-Rules:
-- if the matching worktree already exists locally, sync it to the latest remote branch head
-- if the matching worktree does not exist, create it in the repo-approved location
-- if the existing worktree has uncommitted changes, stop and ask before syncing
-
-7. If approved comment categories were selected, validate them before additional review or fix planning.
-
-For approved comments:
-- exclude resolved code-review feedback from active validation by default
-- validate outdated threads separately from unresolved threads
-- group approved code-review feedback into issue clusters before dispatch
-- dispatch several subagents in parallel to classify each selected comment or issue cluster as likely valid, unclear, or likely stale
-- search only within changed files for same-pattern candidates
-- report same-pattern candidates separately from the original issue clusters
-- produce a verification report with a short reason for each classification
-- ask the user to confirm the verification report before planning fixes
-
-8. Ask the user to choose one of these options before planning changes, even when no comments were approved or no unresolved comments remain:
-
-```text
-1. Review full changeset for additional issues.
-2. Do not do additional reviews.
-3. Specify otherwise.
-```
-
-9. If the user chooses `Review full changeset for additional issues`, run a full code review session from the prepared worktree.
-
-If the environment exposes a review skill such as `requesting-code-review`, invoke it with:
-- the user's review request
-- the resolved base/head context
-- the approved comment categories plus their pulled comment content
-- the richer remote metadata for approved code-review comments
-- the prepared worktree path
-- instructions to review the full changeset for issues beyond the remote comments
-
-If no dedicated review skill is available, perform the review directly with a code-review mindset across the full changeset.
-
-Keep any new findings separate from the remote-comment verification report.
-
-10. After any required confirmation and any requested full review, produce a change plan.
-
-The change plan must include:
-- key findings being addressed
-- likely files or areas to change
-- implementation direction
-- verification steps
-
-If the user confirmed approved comments as valid, include them in the change plan even when tests do not yet cover them.
-If the user requested a full changeset review, include any additional findings from that review in the change plan alongside the confirmed remote-comment issues.
-
-10. Present exactly these finish options.
-
-```text
-1. Implement locally on the original source branch, commit, and push to update the MR/PR.
-2. Implement locally on the original source branch, commit there, then merge or cherry-pick into a user-specified branch.
-3. Do not implement locally; post the proposed changes as a GitLab/GitHub comment with concrete patch guidance.
-```
-
-## Safety Stops
-
-- Stop if `gh` or `glab` is missing for the detected platform.
-- Stop if authentication fails.
-- Stop if there are no open MRs/PRs.
-- Stop if the remote source branch no longer exists.
-- Stop before syncing a dirty worktree.
-- Never force-push unless the user explicitly asks.
-
-## Quick Reference
-
-Detect platform:
-
-```bash
-bash scripts/detect_platform.sh --repo <repo-root>
-```
-
-Resolve latest target:
-
-```bash
-bash scripts/resolve_review_target.sh --repo <repo-root> --latest
-```
-
-Resolve explicit target:
-
-```bash
-bash scripts/resolve_review_target.sh --repo <repo-root> --number 123
-```
-
-Inspect repo policy:
-
-```bash
-bash scripts/repo_policy.sh --repo <repo-root>
-```
-
-Sync worktree:
-
-```bash
-bash scripts/worktree_sync.sh --repo <repo-root> --source-branch feat/example --head-sha <sha>
-```
-
-Fetch review comments:
-
-```bash
-bash scripts/fetch_review_comments.sh --repo <repo-root> --number 123 --platform github --json
-```
-
-Post comment-only proposal:
-
-```bash
-bash scripts/post_review_comment.sh --repo <repo-root> --number 123 --body-file /tmp/review-plan.md
-```
+Report the reviewed base/head, findings or fixes, checks actually run, and any remaining decision or environmental blocker. If authentication, tools, or the target are unavailable, report the exact gap and continue independent local analysis when possible.

@@ -41,10 +41,6 @@ extract_from_line() {
   while IFS= read -r token; do
     [[ -n "$token" ]] || continue
     root_token=$token
-    if [[ "$token" == ../*/* ]]; then
-      root_token="../${token#../}"
-      root_token="${root_token%%/*}"
-    fi
     if [[ "$root_token" == *worktree* || "$root_token" == *worktrees* ]]; then
       printf '%s\n' "$(expand_path "$root_token" "$repo")"
       return 0
@@ -66,12 +62,12 @@ extract_from_line() {
   fi
 
   if [[ "$line" =~ \.[/]?worktrees ]]; then
-    printf '%s\n' "$(expand_path .worktrees "$repo")"
+    printf '%s\n' "$(expand_path ./.worktrees "$repo")"
     return 0
   fi
 
   if [[ "$line" =~ (^|[^.[:alnum:]_])worktrees([^[:alnum:]_]|$) ]]; then
-    printf '%s\n' "$(expand_path worktrees "$repo")"
+    printf '%s\n' "$(expand_path ./worktrees "$repo")"
     return 0
   fi
 
@@ -122,7 +118,7 @@ if [[ -n "$claude_root" && -n "$agents_root" ]]; then
 fi
 
 if [[ -z "$policy_root" ]]; then
-  policy_root=$(expand_path .worktrees "$repo")
+  policy_root=$(expand_path ./.worktrees "$repo")
 fi
 
 print_kv repo_root "$repo"

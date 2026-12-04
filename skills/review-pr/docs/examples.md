@@ -1,113 +1,51 @@
 # Review PR Examples
 
-## Latest Open GitLab MR
+Run commands using the installed skill's actual directory. `<repo-root>` is the repository being reviewed, not the skill directory.
+
+## Resolve a target
 
 ```bash
-bash scripts/resolve_review_target.sh --repo /path/to/repo --latest
+bash <skill-root>/scripts/detect_platform.sh --repo <repo-root>
+bash <skill-root>/scripts/resolve_review_target.sh --repo <repo-root> --latest
 ```
 
-Expected shape:
-
-```text
-platform=gitlab
-number=42
-source_branch=feat/example
-head_sha=<sha>
-```
-
-## Specific GitHub PR
+For a specific target, replace the second command with:
 
 ```bash
-bash scripts/resolve_review_target.sh --repo /path/to/repo --number 128
+bash <skill-root>/scripts/resolve_review_target.sh --repo <repo-root> --number 128
 ```
 
-## Fetch Review Comments
+## Inspect policy and feedback
 
 ```bash
-bash scripts/fetch_review_comments.sh --repo /path/to/repo --number 128 --platform github --json
+bash <skill-root>/scripts/repo_policy.sh --repo <repo-root>
+bash <skill-root>/scripts/fetch_review_comments.sh --repo <repo-root> --number 128 --platform github --json
 ```
 
-If `code-review comments` are present, ask the user whether to include code-review comments in scope.
+For a general review, inspect the changeset and relevant unresolved feedback. For a request limited to selected comments, validate only that scope and any dependencies needed to assess it. Separate outdated feedback, confirmed issues, and unresolved design questions. Existing scope does not need another confirmation menu.
 
-If `discussion comments` are present, ask the user whether to include discussion comments in scope.
-
-Only the approved comment categories move forward.
-
-Resolved code-review feedback is excluded by default.
-
-Outdated threads are validated separately from unresolved threads.
-
-Group approved unresolved and outdated code-review feedback into issue clusters before validation.
-
-For approved comments, dispatch several subagents in parallel to validate whether the comments still make sense.
-
-During that validation, subagents search only within changed files for same-pattern candidates.
-
-Those same-pattern candidates are reported separately from the original issues.
-
-Then confirm the verification report with the user before planning fixes.
-
-After comment handling, ask the mandatory additional-review question before planning changes, even if there were no unresolved comments or no validated comment issues left:
-
-1. `Review full changeset for additional issues`
-2. `Do not do additional reviews`
-3. `Specify otherwise`
-
-If the user picks the first option, run a full review of the prepared changeset for additional issues beyond the remote comments and report those findings separately before producing the final change plan.
-
-## Inspect Repo Policy
+## Prepare the checkout
 
 ```bash
-bash scripts/repo_policy.sh --repo /path/to/repo
+bash <skill-root>/scripts/worktree_sync.sh --repo <repo-root> --source-branch feat/example --head-sha <sha> --dry-run
 ```
 
-This inspects both `AGENTS.md` and `CLAUDE.md` if they exist. If neither file defines a worktree rule, the fallback is `<repo>/.worktrees`.
+Inspect the output and local branch state before running without `--dry-run`. Preserve dirty work and local-only commits. The requested SHA must match the fetched source-branch head; a changed review head requires a fresh review target.
 
-## Reuse Existing Worktree
+## Complete the requested outcome
+
+- Review only: return findings, evidence, and validation limits.
+- Fix: implement and validate scoped defects; do not infer push permission.
+- RFCP: review, fix, validate, commit, and push within the established scope; merging and publication remain separate.
+- Post proposal: prepare the exact text, then use the following helper only when remote commenting is explicitly requested.
 
 ```bash
-bash scripts/worktree_sync.sh \
-  --repo /path/to/repo \
-  --source-branch feat/example \
-  --head-sha abcdef1234567890
+bash <skill-root>/scripts/post_review_comment.sh --repo <repo-root> --number 128 --body-file <proposal-file>
 ```
 
-If the worktree already exists and is clean, the script fetches and fast-forwards the source branch, then aligns it to the requested MR/PR head SHA.
+## Installer dry run
 
-## Create Missing Worktree
-
-```bash
-bash scripts/worktree_sync.sh \
-  --repo /path/to/repo \
-  --source-branch feat/example \
-  --head-sha abcdef1234567890
-```
-
-If the worktree does not exist, the script creates it under the repo-approved worktree root and checks out the remote source branch.
-
-## Comment-Only Proposal
-
-```bash
-bash scripts/post_review_comment.sh \
-  --repo /path/to/repo \
-  --number 42 \
-  --body-file /tmp/review-plan.md
-```
-
-Suggested comment body structure:
-
-```md
-## Change Plan
-
-- Summary of review findings
-- Files or subsystems likely to change
-- Patch outline
-- Verification steps
-```
-
-## Installer Dry Run
-
-Advanced manual installer:
+From the source repository:
 
 ```bash
 bash install-skill.sh --agent codex --scope user-global --method symlink --dry-run
